@@ -1,254 +1,150 @@
-# Hikvision Doorbell (SDK) for Scrypted
+# Hikvision Intercom & Doorbell (SDK) for Scrypted
 
-> **Main goal: Hik-Connect keeps working.** Unlike setups that take over the doorbell's SIP
-> proxy and break Hik-Connect, this plugin registers with the doorbell as an indoor station.
-> Hik-Connect keeps ringing and working at the same time as Scrypted and HomeKit.
+**Use your Hikvision video intercom in Scrypted and HomeKit without breaking Hik-Connect.**
 
-`@yalihart/hikvision-doorbell-sdk` is a Scrypted plugin for Hikvision video intercoms. It
-uses Hikvision's **HCNetSDK** (device port 8000) for talk, events, door control and call
-control. Video stays on RTSP.
+Many Scrypted and Home Assistant setups for Hikvision doorbells work by taking over the doorbell's SIP proxy, which stops the official Hik-Connect app from ringing. This plugin leaves Hik-Connect intact. It talks to the doorbell over Hikvision's native Device Network SDK (`HCNetSDK`) for events, door control, and talk, and can optionally register with the doorbell as a standard indoor monitor so both Hik-Connect and HomeKit ring at the same time.
 
-It is a rewrite of the transport layer of
-[@vityevato/hikvision-doorbell](https://github.com/vityevato/scrypted) by Roman Sokolov.
-The settings, the lock, contact-sensor and tamper devices, the ACS event codes, and the
-call-release logic all come from that plugin (Apache-2.0; see NOTICE).
+`@yalihart/hikvision-doorbell-sdk` is a rewrite of the transport layer of [@vityevato/hikvision-doorbell](https://github.com/vityevato/scrypted) by Roman Sokolov. The settings layout, lock/contact/tamper child devices, event codes, and call-release logic come from that plugin (Apache-2.0; see [NOTICE](NOTICE)).
 
-> **Status: 0.2.0, not published.** This is a local build for review. Do not install it
-> until it has passed review. Do not publish or push until that review is done.
+## Why this plugin exists
 
-## Why the SDK
+- **Hik-Connect keeps working.** You do not need to hijack the doorbell's SIP proxy or give up the Hik-Connect app.
+- **Reliable two-way audio.** Standard ISAPI two-way audio on Hikvision intercoms often breaks with busy channels, stuck sessions, or codec mismatches. This plugin uses the same native SDK voice path Hik-Connect uses, and when Indoor Station mode is enabled, handles two-way call audio like a real Hikvision indoor monitor.
+- **Safe migration from `@vityevato/hikvision-doorbell`.** You can import your existing doorbell settings without modifying or disabling your old setup until you are ready.
+- **Full local API with WebRTC.** Optional LAN HTTP/HTTPS API (`18789`) with SSE events, call and door controls, WebRTC live video relay, unified two-way audio, and a built-in `/test` reference UI for custom apps and automations.
 
-ISAPI two-way audio on these stations needed workarounds, and they still broke: sessions
-left open, the channel busy, wrong codecs. The SDK's voice talk is the path Hik-Connect
-itself uses. On a DS-KV9503-WBE1 it sent 75 of 75 frames at a steady 20 ms with no failures
-(see docs/SPIKE.md).
+## What is supported
 
-| Feature | How |
+| Feature | How it works |
 |---|---|
-| Video | RTSP `/ISAPI/Streaming/channels/<ch>01` and `<ch>02` |
-| Two-way audio | **SIP media** (default for new installs): G.711 RTP, 20 ms frames, one SSRC for the call, like an indoor station. **SDK talk** remains a setting for when no SIP dialog is holding the voice channel. |
-| Ring, motion, door contact, tamper, unlock events | SDK alarm channel |
-| Snapshot | SDK `CaptureJPEGPicture_NEW` (Scrypted falls back to the prebuffer) |
-| Open / lock door | SDK gateway control, then ISAPI over the SDK as a fallback |
-| Answer / hang up / cancel / release call | SDK call signal, or indoor SIP 200 OK / BYE when emulation is on |
-| Indoor ring (optional) | SIP REGISTER to the doorbell registrar (default :5065) and INVITE |
-| Local HTTP API | `/api/v1` on port 18789, named scoped tokens; binds 127.0.0.1 unless **Expose API to local network** is on |
-| Reboot | SDK |
+| **Live video** | Standard RTSP main and sub streams (port `554`). |
+| **Snapshots** | Captured via the SDK (falls back to Scrypted's prebuffer). |
+| **Doorbell rings** | Detected via SDK alarm events, call-status polling, or Indoor Station ring (SIP). |
+| **Two-way talk** | Native indoor-station audio (G.711 RTP) during an answered indoor call, or SDK voice talk when idle. |
+| **Door unlock / lock** | Creates a HomeKit Lock accessory for each door relay (SDK gateway control, with ISAPI fallback). |
+| **Sensors & events** | Motion, door contact sensor, tamper alert, unlock events, and call state (`idle` / `ring` / `onCall`). |
+| **Call control & reboot** | Answer, reject, hang up, cancel, or release calls, plus remote doorbell reboot. |
+| **Local HTTP/HTTPS API (optional)** | Local `/api/v1` API on port `18789` with scoped Bearer tokens, SSE events, WebRTC live video and two-way audio, optional TLS, and a `/test` web UI. |
 
-## Setup
+## Requirements and compatibility
 
-1. Install the plugin in Scrypted. It needs Linux on arm64 or x64 (glibc). The official
-   Docker image and a Raspberry Pi 4/5 with 64-bit OS both work.
-2. In the plugin, choose **Add device**:
-   - **Import settings from**: pick your existing @vityevato/hikvision-doorbell doorbell
-     to copy its host, login, motion and lock settings. The old device is only read; it
-     keeps working, so you can switch back at any time.
-   - Or choose **Nothing** and enter the IP address, username and password.
-3. Pair the new doorbell with HomeKit. It is a new accessory, so you pair it once.
-4. When you are happy with it, disable or remove the old doorbell yourself.
+- **Host OS / CPU:** Linux on `arm64` or `x64` (glibc). The official Scrypted Docker image and a Raspberry Pi 4 or 5 running a 64-bit OS both work. Windows, macOS, Alpine/musl, and 32-bit ARM are not supported.
+- **Network ports:** The doorbell's SDK port (`8000`, enabled by default on Hikvision intercoms) and RTSP port (`554`) must be reachable on your local network.
+- **Tested hardware:** Verified on a **DS-KV9503-WBE1** (firmware `V2.3.13`) for rings, two-way talk, call hang-up, door locks, and the local API. Other Hikvision KV and KD door stations should work, though not all model-specific event payloads have been tested.
+- **Hikvision SDK:** Requires Hikvision's Linux Device Network SDK (`HCNetSDK`). See [Hikvision SDK and legal note](#hikvision-sdk-and-legal-note) below.
 
-The plugin connects to the doorbell on port 8000 (the SDK port, enabled by default on
-Hikvision stations). RTSP uses port 554.
+## Quick start
 
-## Cutover
+1. **Build and install the plugin** in Scrypted (see [Development](#development) to build `out/plugin.zip`, and supply the Linux `HCNetSDK` libraries).
+2. **Add your doorbell:** Open the plugin and click **Add device**:
+   - **Migrating from `@vityevato/hikvision-doorbell`:** Choose your existing doorbell under **Import settings from**. This copies your IP, login, motion, and lock settings without changing or stopping the old device.
+   - **Fresh install:** Leave **Import settings from** set to **Nothing** and enter your doorbell's IP address, username, and password.
+3. **Pair with HomeKit:** The doorbell appears as a new accessory in Scrypted. Pair it with Apple Home once.
+4. **(Optional) Enable Indoor Station mode:** For full indoor-monitor call handling (native ring and two-way talk alongside Hik-Connect), follow [docs/indoor-setup.md](docs/indoor-setup.md) to add an indoor station entry on the doorbell and turn on **Indoor station** in plugin settings.
 
-Moving from @vityevato/hikvision-doorbell to this plugin:
+### Switching over from `@vityevato/hikvision-doorbell`
 
-1. Add the new doorbell with **Import settings from** (step 2 above). The old plugin and
-   device are only read, never changed.
-2. Pair the new doorbell with HomeKit and check that rings, video, talk and the locks work.
-3. **Remove the old doorbell's HomeKit exposure** (turn HomeKit off for it in Scrypted, or
-   remove it from the Home app). Otherwise HomeKit shows two doorbells, two sets of locks,
-   and every ring twice.
-4. **Do not run both auto re-locks.** If the old plugin's lock still has auto re-lock on,
-   both plugins send a lock command after every unlock, each on its own timer. Turn the
-   old one off (or disable the old device) before relying on this one.
-5. When you are happy, disable or remove the old plugin yourself. Until then you can
-   switch back at any time.
+1. Import your settings using **Add device** above. Your old device stays untouched so you can roll back at any time.
+2. Pair the new doorbell with HomeKit and verify live video, rings, two-way talk, and door locks.
+3. **Turn off HomeKit on the old doorbell** (or remove it from the Apple Home app) so you do not get duplicate accessories and double ring notifications.
+4. **Disable auto re-lock on the old lock** (or disable the old device). Running auto re-lock on both plugins at once causes two competing lock commands after every unlock.
+5. Once everything works, disable or uninstall the old plugin (especially if it had "Emulate SIP Proxy" enabled, which can overwrite your doorbell's call number on restart).
 
-## Settings
+## HomeKit two-way talk caveat
 
-**Doorbell**
+Apple HomeKit has no separate "Answer" button for intercoms. Instead, this plugin answers a ringing doorbell when you press **Talk** (or when you open the camera view, if you change **SIP answer trigger**).
+
+Because of how HomeKit initializes talkback audio, tapping **Talk** directly on a **push notification** may show the Talk controls without connecting audio. **Open the live camera view first, then tap Talk** (or answer via the local API). After a call ends, pressing Talk while the doorbell is idle uses the SDK voice channel instead.
+
+## Door locks and sensors
+
+Each door relay on the intercom appears as a child Lock device (`<doorbell>-lock-<n>`), plus optional Contact Sensor and Tamper Alert devices:
+
+- **Lock count:** Defaults to `0` (auto), which creates locks for whatever doors the station reports. Set `1`–`16` to cap the number of child devices.
+- **Auto re-lock after unlock:** Defaults to **4 seconds** (`0` disables it). When the timer fires, the plugin sends a real lock command. Imported locks keep their previous delay.
+- **Relay open time:** Defaults to **5 seconds**. Set this to match your intercom's door-open duration.
+- **Lock state in HomeKit:** The lock shows **Locked** when the station reports it locked, or when the door contact sensor reports closed after the relay open time (assuming no "always open" command and no pending or failed re-lock). If a re-lock fails, it stays **Unlocked** and shows `FAILED` in settings. If auto re-lock is off and you have no door contact sensor, the lock stays **Unlocked** in HomeKit until you lock it manually.
+
+## Settings overview
+
+### Core settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| **IP address, Username, Password** | — | Doorbell login. The password is never shown again or logged. Wrong passwords are not retried so the doorbell does not lock your account. |
+| **SDK port / RTSP port** | `8000` / `554` | Standard Hikvision SDK and video stream ports. |
+| **Camera channel** | `1` | Uses RTSP streams `<ch>01` (main) and `<ch>02` (sub). |
+| **Ring detection** | Alarm events + call status polling | Polls call status once per second (needed on models like the KV9503 that do not always emit an SDK ring alarm). Switch to **Alarm events** only to stop polling, or **Indoor SIP** / **Indoor SIP and SDK** when using Indoor Station mode. |
+| **Extra devices** | — | Enable child Locks, Contact Sensors, and Tamper Alert. |
+| **Lock count** | `0` (auto) | `0` uses the station's reported doors; `1`–`16` caps how many locks and contacts are created. |
+| **Motion timeout / events needed** | `10` s / `1` | How long motion stays active and how many events are required to trigger it. |
+| **Treat generic event (0,0) as motion** | Off | Enable if your station reports motion only as a generic ACS `(0,0)` event. |
+| **Publish access events to Scrypted** | On | Emits unlock, door, and motion details on the doorbell device. |
+| **Debug logging** | Off | Logs every decoded alarm to the Scrypted console. |
+| **SDK folder** *(plugin-level)* | Auto | Optional path to your own Linux HCNetSDK `lib` folder. |
+
+<details>
+<summary><strong>Advanced and Indoor Station (SIP / RTP) settings</strong></summary>
+
+Turn on **Indoor station** (off by default) only after following [docs/indoor-setup.md](docs/indoor-setup.md) (provision an indoor entry on the doorbell and set the button's Call Number to room `1`). The registration password is never shown again or logged.
 
 | Setting | Default | Notes |
 |---|---|---|
-| IP address, Username, Password | — | The password is never shown again or logged. |
-| SDK port | 8000 | |
-| RTSP port | 554 | |
-| Camera channel | 1 | Streams `<ch>01` (main) and `<ch>02` (sub). |
-| Ring detection | Alarm events + call status polling | Polls `callStatus` once a second, because the KV9503 has not been seen sending the SDK ring alarm. Imports use this too. "Alarm events" alone saves the polling. **Indoor SIP** / **Indoor SIP and SDK** use a local INVITE; a poll of idle does not clear a SIP ring. |
-| Answer when talk starts | Off | Off, SDK call-signal, or Indoor SIP (200 OK with SDP and an RTP bridge). |
-| SIP answer trigger | Talk button | What answers a ringing INVITE (HomeKit has no Answer action): Talk button, Open view (silence until Talk), or Never (local API only). |
-| Call audio path | SIP media | Default for **new** installs. SIP media sends HomeKit Talk as G.711 RTP. SDK talk answers with `a=inactive` and uses `NET_DVR_StartVoiceCom` (fails with error 31 while a SIP dialog holds the voice channel). A stored value is kept. An existing install that never saved this setting keeps SDK talk. |
-| SIP codec | PCMU | PCMU (µ-law) or PCMA (A-law). The offer must list the chosen codec; otherwise the other G.711 type is used. OPUS and G.722 are never answered. |
-| SIP ptime (ms) | 20 | 10, 20, 30, or 40. Other values fall back to 20. |
-| SIP RTCP | on | Sender reports on the RTP port + 1. |
-| SIP source learning | on | Retarget outbound talk to the panel's actual RTP source port (same registrar IP). Turn off to always send to the offered port. |
-| Hang up after view closed (s) | 3 | Grace period after the last view/Talk stop. 0 hangs up immediately. |
-| Max call length (s) | 180 | 0 disables the limit. |
-| Release call by state on door open | off | Otherwise a door opened during a ring sends "cancel". |
-| Extra devices | — | Locks, Contact Sensors, Tamper Alert. |
-| Lock count | 0 (auto) | 0 uses the door range the station reports. 1–16 caps how many lock and contact children are created (the station maximum still applies). |
-| Motion timeout (seconds) / Motion events needed | 10 / 1 | |
-| Treat generic event (0,0) as motion | off | For stations that report motion only as ACS 0,0. |
-| Debug logging | off | Logs every decoded alarm. |
+| **Answer when talk starts** | Off | `Off`, `SDK call-signal`, or `Indoor SIP` (answers the doorbell's SIP call with audio). |
+| **SIP answer trigger** | Talk button | What answers a ringing call: `Talk button`, `Open view` (sends silence until Talk is pressed), or `Never` (local API only). |
+| **Call audio path** | SIP media *(new installs)* | **SIP media** sends HomeKit Talk as G.711 RTP while keeping HomeKit video on RTSP. **SDK talk** uses `NET_DVR_StartVoiceCom` (works when no SIP call is active; returns SDK error 31 if a SIP call already holds the voice channel). Existing installs without a saved value keep SDK talk. |
+| **SIP codec** | `PCMU` | `PCMU` (µ-law) or `PCMA` (A-law). Falls back to the other G.711 codec if needed. OPUS and G.722 are not used. |
+| **SIP ptime (ms)** | `20` | Packet interval: `10`, `20`, `30`, or `40` (other values fall back to `20`). |
+| **SIP RTCP** | On | Sends RTCP sender reports on the RTP port + 1. |
+| **SIP source learning** | On | Adapts outbound audio to the panel's actual RTP port on the registrar IP (symmetric RTP). Turn off to always send to the offered port. |
+| **Hang up after view closed (s)** | `3` | Grace period before hanging up after you close the camera view (`0` hangs up immediately). Stopping Talk mid-call mutes the mic without hanging up. |
+| **Max call length (s)** | `180` | Maximum call duration (`0` disables the limit). |
+| **Release call by state on door open** | Off | By default, unlocking a door during a ring sends "cancel". |
 
-**Lock**: each door gets a child lock (`<doorbell>-lock-<n>`). Unlock goes
-through the SDK gateway, then ISAPI if the SDK command is not supported. *Lock count*
-(default 0 / auto) uses the door range the station reports; 1–16 caps that range.
-*Auto re-lock after unlock (seconds)* defaults to **4**. Blank means the
-default and 0 turns it off. When it fires, the plugin sends a real lock command.
-Imported locks keep the delay they had in the old plugin. Each lock also has *Relay
-open time* (default 5 s, match the station's door open duration). The lock shows **Locked**
-when the station reports it locked, or when the door contact reports closed after the
-lock's *Relay open time* (default 5 s, match the station's door open duration) with no
-"always open" command, no pending re-lock and no failed re-lock. A failed re-lock keeps
-the lock Unlocked with an error and a FAILED status in its settings. With re-lock off and
-no door contact, nothing tells the plugin the relay closed again, so the lock stays
-Unlocked in HomeKit until you lock it.
+For protocol-level details on SIP registration, RTP packetization, and audio routing, see [docs/indoor-emulation.md](docs/indoor-emulation.md).
 
-**Plugin**: *SDK folder (optional)*. Use your own HCNetSDK instead of the bundled one.
+</details>
 
+## Local HTTP/HTTPS API (optional)
 
-**Indoor station** (off by default). See [docs/indoor-setup.md](docs/indoor-setup.md): provision the indoor entry and set the button's Call Number to room `1`. The registration password is never shown again or logged.
+Off by default. Useful for custom mobile/web apps, Home Assistant, Shortcuts, or scripts that need live events, door control, or live video and two-way audio:
 
-**Local API** (off by default). When enabled, the listener binds **127.0.0.1** (this host only) unless **Expose API to local network** is on. That toggle (off for new installs) binds the host's LAN IPv4, using the same detection as the SIP Contact address. If no LAN address can be found, it binds `0.0.0.0` (every interface) so the API is still reachable, and a warning is logged. A previously stored bind address other than loopback (for example a LAN IP) is treated as on. So is an existing install whose bind was never saved (empty or auto), which used to listen on the LAN IP. Only a truly new install defaults to off. An explicit loopback bind stays off. Token auth is still required either way. Create named tokens in Settings (`read`, `control`, `unlock`, `admin`); the full token is shown once and stored as a sha256 hash. Unauthenticated loopback, if enabled, is read-only. `/health` never needs a token. `/status` reports registration and call state (`idle` / `ring` / `onCall`). POST `/answer`, `/hangup` and `/unlock` require a token and return structured JSON errors (`code`, `message`). Hang-up tries SIP BYE/CANCEL, then ISAPI `callSignal`, then SDK call-control, then a SIP retransmit, and reports `method` and `verified`. A `/test` page is served from the plugin bundle. See [docs/api/README.md](docs/api/README.md).
+- **Loopback-only by default:** Listens on `127.0.0.1:18789` on new installs. Enable **Expose API to local network** to bind to your server's LAN IP.
+- **Optional TLS on port `18789`:** Enable TLS (auto-generated self-signed SAN certificate or custom cert/key) so browsers allow microphone access (`getUserMedia`) over your LAN.
+- **Scoped Bearer tokens:** Create named tokens with `read`, `control`, `unlock`, `talk`, or `admin` scopes in Settings. Tokens are shown once and stored as SHA-256 hashes. `/health` requires no token.
+- **Endpoints:** Live status (`GET /api/v1/status`), snapshots and recent events with pictures, real-time Server-Sent Events (`GET /api/v1/events`), call and lock controls (`POST /api/v1/call/*`, `POST /api/v1/locks/{id}/unlock`), and **WebRTC live video relay + unified two-way audio** (`POST`/`DELETE /api/v1/webrtc/sessions`, automatically routing SDK when idle and SIP when ringing, with HomeKit talk priority).
+- **Built-in `/test` UI:** A minimal, mobile-friendly reference client served at `/test` that talks exclusively to `/api/v1/*` with a Bearer token.
 
+See [docs/api/README.md](docs/api/README.md) and [docs/api/openapi.yaml](docs/api/openapi.yaml) for the full API reference and TLS setup guide.
 
+## Known limitations
 
-## Call audio
+- **Startup alarm filter (15 seconds):** When the plugin connects or reconnects to the doorbell's alarm channel, Hikvision stations often replay old undelivered events. To avoid false alerts, the plugin ignores timestamped events older than 30 seconds (and all untimestamped motion events) for 15 seconds after arming. A real event during that 15-second window can be missed.
+- **Brief audio gaps during slow commands:** All SDK calls share one worker thread. Normal background polling adds negligible jitter, but if the doorbell is slow or unreachable during a call (for example, during a door command or reconnect), you may hear a brief gap while missed frames are skipped so audio stays in real time. See [docs/DESIGN.md](docs/DESIGN.md) and [docs/SPIKE.md](docs/SPIKE.md) for timing measurements.
+- **Crash and hang recovery:** If an SDK call hangs for 30 seconds or the SDK worker crashes, the plugin asks Scrypted to restart it. To prevent a restart loop, it pauses automatic restarts after **3 failures within 10 minutes** until you click **Resume automatic restarts** in plugin settings or reload the plugin.
 
-During an answered indoor SIP call, two-way talk can take one of two paths:
+## Hikvision SDK and legal note
 
-- **SIP media** (default for new installs). The 200 OK advertises G.711 (`PCMU` by default, or `PCMA`), `a=sendrecv`, and `a=ptime:20`. The plugin packetizes 20 ms frames itself (FFmpeg only encodes raw G.711 to stdout). One SSRC and a continuous sequence/timestamp last for the whole call, including mute and mic re-attach. Silence is sent when Talk is off. RTCP sender reports go out on the RTP port + 1. Inbound RTP is accepted only from the registrar IP; the send port can be learned from the panel (symmetric RTP). The HomeKit camera view **stays on doorbell RTSP**.
-- **SDK talk**. The 200 OK is signaling-only (`a=inactive`) and two-way audio uses `NET_DVR_StartVoiceCom`. This is the path that works when there is no SIP dialog. While a SIP call holds the voice channel, the SDK returns error 31 (`NET_DVR_DVRVOICEOPENED`).
+- **Plugin code:** Licensed under **Apache-2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+- **HCNetSDK binaries:** Hikvision's proprietary software and **not** Apache-2.0. Hikvision's terms do not permit redistribution, so the binaries are **not committed to this git repository**.
+- **How to supply the SDK:** Download the Linux **Device Network SDK** from Hikvision, unpack it where Scrypted can read it (for example `/server/volume/hcnetsdk`), and point **SDK folder** in plugin settings to its `lib` folder. The plugin checks for the SDK in this order:
+  1. The **SDK folder** setting
+  2. The `HIKSDK_PATH` environment variable
+  3. Bundled path `fs/vendor/hcnetsdk/<linux-arm64|linux-x64>` (if you built a private bundle with `scripts/vendor-sdk.sh`)
+  4. `/opt/hikvision-sdk`
 
-Closing the camera view (inferred from Talk stopping, because the prebuffer mixin hides stream disconnects) hangs up the SIP call after **Hang up after view closed**. Stopping Talk mid-call mutes the microphone (silence on SIP RTP) and does not hang up.
-
-### HomeKit Talk caveat
-
-HomeKit has no Answer action. The plugin answers a ringing INVITE when you press Talk (the default trigger) or, if configured, when the camera view opens. Upstream, HomeKit only calls `startIntercom` after it has already received valid talkback RTP on `audioReturn`. Tapping Talk on a **notification** can therefore show a Talk UI without the plugin ever entering `startIntercom`. Use Talk from the open camera view, or answer with the local API. After a SIP call has already hung up, a later Talk press while idle uses the SDK talk path.
-
-## Events
-
-The doorbell emits:
-
-- **Ring** on the doorbell `BinarySensor` (Indoor SIP INVITE, SDK/ISAPI call status, and/or alarm, depending on *Ring detection*).
-- **Call state** `ring` / `onCall` / `idle` (indoor UA, also on `/status` and the local API SSE stream).
-- **Unlock**, **door contact**, **tamper**, and **motion** when those devices exist and the station reports them.
-
-After the alarm channel is armed, the station may replay events it could not deliver. For 15 seconds the plugin ignores events more than 30 seconds old (see Limitations). *Publish access events to Scrypted* (on by default) also raises unlock, door and motion details on the doorbell device; the local API SSE stream is always available. The recent-event log size and whether it persists are settings.
-
-## The HCNetSDK
-
-The plugin looks for the SDK in this order:
-
-1. The plugin's **SDK folder** setting.
-2. The `HIKSDK_PATH` environment variable.
-3. The bundled copy: `fs/vendor/hcnetsdk/<linux-arm64|linux-x64>`.
-4. `/opt/hikvision-sdk`.
-
-The bundled SDK ships its own OpenSSL: **1.1.1i** for arm64 and **1.0.2t** for x64. Both
-versions are end-of-life and get no security fixes. They are only used by the SDK for its
-connection to the doorbell on your local network, but do not expose port 8000 to the
-internet, and prefer your own newer SDK download when one is available.
-
-A folder is only used if it contains `libhcnetsdk.so`, `HCNetSDKCom/`, `libhpr.so`,
-`libHCCore.so`, `libcrypto.so` and `libssl.so`, and if the library matches the CPU. The
-plugin settings show which folder was chosen and why others were skipped.
-
-To use your own copy, download the "Device Network SDK" for Linux from Hikvision, unpack it
-somewhere the Scrypted server can read (for example `/server/volume/hcnetsdk`), and enter
-the `lib` folder in **SDK folder**. The plugin restarts to load it.
-
-All SDK calls run in one worker thread. A wrong password is never retried, so the doorbell does not lock the
-account. Fix the password and the plugin connects again.
-
-### If the SDK hangs or crashes
-
-If an SDK call has not returned after 30 seconds, or the SDK worker dies, the plugin does
-not try to start the SDK again inside the same process, because HCNetSDK's state there can
-no longer be trusted. Instead it:
-
-1. asks the SDK to log out of every doorbell and run `NET_DVR_Cleanup`, waiting at most
-   2 seconds (a truly stuck SDK will not answer, and is then abandoned);
-2. logs an error starting with `HCNetSDK FAILURE` in the plugin console;
-3. asks Scrypted to restart the plugin (`deviceManager.requestRestart()`).
-
-Until the restart, doorbell commands fail with "waiting for the plugin restart".
-
-To avoid a restart loop, the plugin remembers these failures across restarts. After
-**3 failures within 10 minutes** it stops asking for restarts. The plugin's **SDK**
-setting and each doorbell's settings then show `STOPPED: HCNetSDK failed 3 times…`, and
-the log says the same. It stays stopped until you press **Resume automatic restarts** in
-the plugin settings or reload the plugin yourself.
-
-## Limitations
-
-- Linux arm64 and x64 only. No Windows, macOS, Alpine/musl or 32-bit ARM.
-- Indoor SIP is optional and off by default. When it is on, the plugin registers as the
-  configured indoor number and can answer INVITEs. Tested on a DS-KV9503-WBE1 (firmware
-  V2.3.13): ring, SIP-media two-way talk at ~50 packets/s, hang-up by view close (BYE 200,
-  `callStatus=idle`), locks, and the local API. Other KV/KD stations should work, but
-  their event payloads have not been recorded.
-- Talk timing and blocking SDK calls. The 20 ms talk clock runs in the same worker thread
-  as every other SDK call, and most SDK calls are synchronous. While one runs, no voice
-  frames leave. Measured with `scripts/measure-stall.ts` (x64 SDK, box): a refused login
-  blocks for about 1 ms; a login to an unreachable address blocks for 5,005 ms. Earlier
-  measurements on the Pi put ISAPI reads such as call status at about 10–20 ms, which the
-  clock's catch-up absorbs (jitter, no gap). A stall longer than 200 ms is a gap you hear:
-  the missed time is skipped (250 frames after a 5 s stall) so talk resumes in real time
-  rather than bursting stale audio. Call-status polling keeps running during talk, so a
-  hang-up at the station clears HomeKit's ringing and a new ring is seen, but every 2 s
-  instead of every second, with an 800 ms timeout, and every 10 s after a failed poll.
-  Measured with the same pacer code: a 9 ms or 47 ms poll (the range of ISAPI reads on the
-  Pi) leaves the clock at most 1–3 frames behind with nothing skipped; a poll that runs
-  into the 800 ms timeout costs one 800 ms gap (39 frames skipped). That the SDK stops
-  blocking at the ISAPI timeout is assumed from the SDK's documentation, not tested
-  against a hung doorbell. Door commands and reconnects during talk can still cause a gap
-  when the doorbell is slow to answer.
-- After the alarm channel is armed, the station replays events it could not deliver
-  (seen 2–12 s after arming). For 15 seconds after each arm (and after the SDK re-arms on
-  its own after a drop) the plugin reads the doorbell's clock and ignores events more than
-  30 seconds old. Outside that window every event is treated as live, so clock changes
-  (daylight saving, NTP corrections) cannot hide events. If the clock cannot be read, all
-  timestamped events in the window are ignored; once one read has worked, a failed
-  re-read keeps using the last good reading. The window starts when arming completes. Motion carries no timestamp, so all motion
-  in the window is ignored. A real event in those 15 seconds can therefore be missed.
-
-## Legal note
-
-The plugin's own code is licensed under Apache-2.0 (see LICENSE and NOTICE).
-
-**The bundled HCNetSDK files are not.** They are Hikvision's proprietary software.
-Hikvision's terms of use do not allow them to be redistributed. They are included because
-the owner of this plugin chose to bundle them for his own use; see
-`fs/vendor/hcnetsdk/NOTICE`. If you share or publish this plugin, you take on that question
-yourself. The safe alternative is to remove `fs/vendor/hcnetsdk/linux-*` and have each user
-point **SDK folder** at their own download from Hikvision.
-
-In the git repository the binaries are not committed. Run
-`scripts/vendor-sdk.sh <folder with lib-aarch64 and lib-amd64>` before building; it checks
-the files against `scripts/vendor-sdk.sha256`.
+  A folder is accepted only if it matches your CPU architecture and contains `libhcnetsdk.so`, `HCNetSDKCom/`, `libhpr.so`, `libHCCore.so`, `libcrypto.so`, and `libssl.so`. Plugin settings show which folder was selected and why others were skipped.
+- **Security note on older SDK copies:** Older HCNetSDK packages bundle end-of-life OpenSSL (`1.1.1i` on arm64, `1.0.2t` on x64). They are used only for the local connection to your doorbell. Do not expose port `8000` to the internet, and prefer a newer SDK download from Hikvision when available.
 
 ## Development
 
 ```sh
 npm install
-scripts/vendor-sdk.sh /path/to/Hikvision-Addons/hikvision-doorbell   # bundled SDK
+scripts/vendor-sdk.sh /path/to/Hikvision-Addons/hikvision-doorbell   # optional: stage SDK locally (verified via scripts/vendor-sdk.sha256)
 npm run check        # typecheck, lint, format check, unit tests
-npm run build        # out/plugin.zip
+npm run build        # outputs out/plugin.zip
 ```
 
-- Unit tests use a scripted fake SDK host and alarm payloads recorded from a real KV9503
-  (`test/fixtures/`). They never load the SDK or touch the network.
-- `npm run itest` is a **read-only** integration test against a real doorbell. It logs in,
-  reads device info, clock, call status, door capabilities and talk encoding, listens for
-  alarms, then logs out. It needs `HIK_HOST` and `HIK_PW` in the environment; the password
-  is read from the environment only.
-
-Code layout: `src/sdk/` holds the FFI bindings, struct layouts, the worker and its host.
-`src/session.ts` handles login and backoff, `src/talk.ts` voice talk, `src/events.ts` alarm
-decoding, `src/door.ts` and `src/call-control.ts` the device actions, `src/migration.ts`
-the import, and `src/doorbell.ts` and `src/main.ts` the Scrypted devices. docs/DESIGN.md
-explains the design.
+- **Unit tests** use a scripted fake SDK host and recorded DS-KV9503 payloads (`test/fixtures/`), with no SDK or network required.
+- **Integration test (`npm run itest`)** is read-only against a real doorbell (`HIK_HOST` and `HIK_PW` via environment variables).
+- **Architecture and code layout:** `src/sdk/` (FFI bindings, structs, worker), `src/session.ts` (login/backoff), `src/talk.ts` (voice talk), `src/events.ts` (alarm decoding), `src/door.ts` and `src/call-control.ts` (actions), `src/migration.ts` (import), and `src/doorbell.ts` / `src/main.ts` (Scrypted devices). See [docs/DESIGN.md](docs/DESIGN.md) for the full architecture.
