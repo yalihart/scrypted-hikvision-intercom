@@ -1,0 +1,55 @@
+{
+    "_note": "Shape of a scrypted-ops export-config settings export of @vityevato/hikvision-doorbell 2.0.x, with the real values replaced by test values. Keys and types match Yali's export of 2026-11-23.",
+    "plugin": "@vityevato/hikvision-doorbell",
+    "devices": [
+        {
+            "id": "19",
+            "name": "Hikvision Doorbell Plugin",
+            "nativeId": null,
+            "providerId": "19",
+            "pluginId": "@vityevato/hikvision-doorbell"
+        },
+        {
+            "id": "28",
+            "name": "Front Gate",
+            "nativeId": "1c411c7b",
+            "providerId": "19",
+            "pluginId": "@vityevato/hikvision-doorbell",
+            "settings": [
+                { "key": "username", "value": "admin" },
+                { "key": "password", "type": "password", "value": "test-password" },
+                { "key": "rtspChannel" },
+                { "key": "ip", "value": "192.0.2.10" },
+                { "key": "httpPort", "value": "80" },
+                { "key": "rtspPort" },
+                { "key": "motionTimeout", "type": "number", "value": 10 },
+                { "key": "motionPings", "type": "number", "value": 1 },
+                { "key": "", "type": "html", "value": "<p>info</p>" },
+                { "key": "sipMode", "type": "string", "value": "Don't Use SIP" },
+                { "key": "providedDevices", "value": ["Locks", "Contact Sensors"] },
+                { "key": "debug", "type": "boolean", "value": false },
+                { "key": "prebuffer:enabledStreams", "value": ["Main stream"] },
+                { "key": "snapshot:snapshotUrl", "value": "http://example.invalid/snap" },
+                { "key": "homekit:standalone", "type": "boolean", "value": true }
+            ]
+        },
+        {
+            "id": "29",
+            "name": "Front Gate (Door Lock 1)",
+            "nativeId": "1c411c7b-lock-1",
+            "providerId": "28",
+            "pluginId": "@vityevato/hikvision-doorbell",
+            "settings": [
+                { "key": "homekit:standalone", "type": "boolean", "value": true },
+                { "key": "autoRelockDelaySeconds", "type": "number", "value": 6 }
+            ]
+        },
+        {
+            "id": "48",
+            "name": "Front Gate (Door Lock 2)",
+            "nativeId": "1c411c7b-lock-2",
+            "providerId": "28",
+            "pluginId": "@vityevato/hikvision-doorbell"
+        }
+    ]
+}

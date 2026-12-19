@@ -1,0 +1,12 @@
+@yalihart/hikvision-doorbell-sdk
+Copyright 2026 Yali Hart
+
+This product includes software derived from the Scrypted Hikvision Doorbell plugin
+(@vityevato/hikvision-doorbell) by Roman Sokolov, licensed under the Apache License,
+Version 2.0. Files derived from it: src/event-codes.ts, src/auto-relock.ts,
+src/call-control.ts (call-release logic) and the settings, lock and child-device
+behaviour they describe.
+
+The plugin bundle also contains Hikvision's HCNetSDK libraries under
+fs/vendor/hcnetsdk/. Those files are NOT covered by the Apache License; see
+fs/vendor/hcnetsdk/NOTICE.

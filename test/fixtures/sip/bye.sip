@@ -1,0 +1,10 @@
+BYE sip:10010110001@192.168.1.50:5061 SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.20:5065;rport;branch=z9hG4bK-fixture-bye
+From: "OUTDOOR STATION"<sip:10010100000@192.168.1.20>;tag=3867552524
+To: <sip:10010110001@192.168.1.50:5061>
+Call-ID: 3633234321@192.168.1.20
+CSeq: 2 BYE
+Reason: SIP;text="Cancelled"
+Max-Forwards: 70
+Content-Length: 0
+

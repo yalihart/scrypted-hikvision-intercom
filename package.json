@@ -1,0 +1,75 @@
+{
+    "name": "@yalihart/hikvision-doorbell-sdk",
+    "version": "0.2.0",
+    "description": "Hikvision door station plugin for Scrypted that uses the Hikvision Device Network SDK (HCNetSDK) for two-way talk, events, door and call control.",
+    "author": "Yali Hart",
+    "contributors": [
+        "Roman Sokolov (original @vityevato/hikvision-doorbell plugin)"
+    ],
+    "license": "Apache-2.0",
+    "private": true,
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/yalihart/scrypted-hikvision-intercom.git"
+    },
+    "homepage": "https://github.com/yalihart/scrypted-hikvision-intercom#readme",
+    "bugs": {
+        "url": "https://github.com/yalihart/scrypted-hikvision-intercom/issues"
+    },
+    "keywords": [
+        "scrypted",
+        "plugin",
+        "hikvision",
+        "doorbell",
+        "intercom",
+        "hcnetsdk"
+    ],
+    "exports": {
+        "./src/main.ts": "main.nodejs.js",
+        "./src/sdk/host-worker.ts": "host-worker.nodejs.js"
+    },
+    "scripts": {
+        "build": "scrypted-webpack",
+        "typecheck": "tsc --noEmit -p tsconfig.json",
+        "test": "node --import tsx --test \"test/**/*.test.ts\"",
+        "lint": "eslint .",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
+        "itest": "tsx scripts/itest.ts",
+        "scrypted-readme": "scrypted-readme",
+        "scrypted-package-json": "scrypted-package-json",
+        "itest:bundle": "esbuild scripts/itest.ts --bundle --platform=node --target=node20 --external:koffi --outfile=out/itest.cjs",
+        "vendor-sdk": "scripts/vendor-sdk.sh"
+    },
+    "scrypted": {
+        "rollup": true,
+        "name": "Hikvision Doorbell (SDK)",
+        "type": "DeviceProvider",
+        "interfaces": [
+            "DeviceProvider",
+            "DeviceCreator",
+            "Settings"
+        ],
+        "pluginDependencies": [
+            "@scrypted/prebuffer-mixin"
+        ]
+    },
+    "optionalDependencies": {
+        "koffi": "2.16.4"
+    },
+    "dependencies": {
+        "@scrypted/sdk": "0.5.61",
+        "werift": "0.29.4"
+    },
+    "devDependencies": {
+        "@eslint/js": "9.39.5",
+        "@types/node": "22.20.5",
+        "esbuild": "0.28.2",
+        "eslint": "9.39.5",
+        "prettier": "3.10.1",
+        "tsx": "4.23.15",
+        "typescript": "5.9.3",
+        "typescript-eslint": "8.73.0"
+    }
+}

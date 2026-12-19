@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="color-scheme" content="dark" />
+        <title>Doorbell local API</title>
+        <link rel="stylesheet" href="/test/app.css" />
+    </head>
+    <body>
+        <header class="top">
+            <div>
+                <p class="eyebrow">Hikvision doorbell · /api/v1</p>
+                <h1>Local API Console</h1>
+            </div>
+            <p id="api-meta" class="meta">Uses /api/v1 with Bearer auth. Token stays in this tab only.</p>
+        </header>
+
+        <section class="token-bar" aria-label="API token">
+            <label for="token">Bearer token</label>
+            <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="hik_…" />
+            <div class="token-actions">
+                <button type="button" id="save-token">Save</button>
+                <button type="button" id="clear-token" class="ghost">Clear</button>
+            </div>
+            <p id="token-status" class="hint" role="status"></p>
+        </section>
+
+        <section class="card video-card" aria-label="Live WebRTC video and two-way audio">
+            <div class="row wrap">
+                <div class="title-group">
+                    <h2>Live Video (WebRTC)</h2>
+                    <span id="rtc-badge" class="badge">Disconnected</span>
+                    <span id="talk-badge" class="badge">Talk: idle</span>
+                </div>
+                <div class="video-controls">
+                    <label class="select-label">
+                        Stream
+                        <select id="rtc-stream">
+                            <option value="sub" selected>Sub (102)</option>
+                            <option value="main">Main (101)</option>
+                        </select>
+                    </label>
+                    <button type="button" id="rtc-connect">Connect</button>
+                    <button type="button" id="rtc-disconnect" class="ghost" hidden>Disconnect</button>
+                    <button type="button" id="rtc-speaker" class="ghost" disabled>Unmute Speaker</button>
+                </div>
+            </div>
+
+            <div class="video-frame">
+                <video id="live-video" autoplay playsinline muted></video>
+                <p id="video-overlay" class="video-overlay">Not connected</p>
+            </div>
+
+            <div class="talk-bar">
+                <button type="button" id="talk-toggle" class="ghost">Start Talk</button>
+                <button type="button" id="talk-ptt" class="ptt-btn">Hold to Talk</button>
+                <span id="rtc-status" class="hint" role="status"></span>
+            </div>
+
+            <p id="mic-warning" class="warn" hidden>
+                Microphone access is unavailable in this browser context (HTTPS is required on LAN). Enable TLS on port
+                18789 for browser two-way audio; view-only video still works over HTTP.
+            </p>
+            <p id="rtc-error" class="error" hidden></p>
+        </section>
+
+        <section class="grid">
+            <article class="card" id="status-card">
+                <h2>Status &amp; Call</h2>
+                <dl>
+                    <div>
+                        <dt>Registration</dt>
+                        <dd id="reg-state">—</dd>
+                    </div>
+                    <div>
+                        <dt>Number</dt>
+                        <dd id="reg-number">—</dd>
+                    </div>
+                    <div>
+                        <dt>Call</dt>
+                        <dd id="call-state">—</dd>
+                    </div>
+                    <div>
+                        <dt>Talk</dt>
+                        <dd id="talk-state">—</dd>
+                    </div>
+                    <div>
+                        <dt>API</dt>
+                        <dd id="api-bind">—</dd>
+                    </div>
+                </dl>
+                <p id="status-error" class="error" hidden></p>
+                <div class="actions">
+                    <button type="button" id="answer">Answer</button>
+                    <button type="button" id="reject" class="ghost">Reject</button>
+                    <button type="button" id="hangup" class="ghost">Hang up</button>
+                </div>
+            </article>
+
+            <article class="card">
+                <h2>Locks</h2>
+                <div id="locks" class="locks">No status yet.</div>
+                <p id="lock-feedback" class="hint" role="status"></p>
+            </article>
+
+            <article class="card snapshot-card">
+                <div class="row">
+                    <h2>Snapshot</h2>
+                    <button type="button" id="refresh-snapshot" class="ghost">Refresh</button>
+                </div>
+                <figure>
+                    <img id="snapshot" alt="Current doorbell snapshot" />
+                    <figcaption id="snapshot-caption">Not loaded</figcaption>
+                </figure>
+            </article>
+        </section>
+
+        <section class="grid two">
+            <article class="card">
+                <div class="row">
+                    <h2>Live Events (SSE)</h2>
+                    <span id="sse-state" class="badge">Disconnected</span>
+                </div>
+                <ol id="sse-feed" class="feed" reversed></ol>
+            </article>
+
+            <article class="card">
+                <div class="row">
+                    <h2>Recent Events</h2>
+                    <button type="button" id="refresh-recent" class="ghost">Reload</button>
+                </div>
+                <form id="filters" class="filters">
+                    <label
+                        >Type
+                        <input id="filter-type" type="text" placeholder="unlock,motion,ring,talk" autocomplete="off"
+                    /></label>
+                    <label>Limit <input id="filter-limit" type="number" min="1" max="500" value="20" /></label>
+                </form>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>When</th>
+                                <th>Type</th>
+                                <th>Detail</th>
+                                <th>Picture</th>
+                            </tr>
+                        </thead>
+                        <tbody id="recent-body"></tbody>
+                    </table>
+                </div>
+            </article>
+        </section>
+
+        <dialog id="confirm-unlock">
+            <form method="dialog">
+                <h2>Unlock this door?</h2>
+                <p id="confirm-unlock-text">This will open the lock.</p>
+                <menu>
+                    <button type="submit" value="cancel" class="ghost">Cancel</button>
+                    <button type="submit" value="ok">Unlock</button>
+                </menu>
+            </form>
+        </dialog>
+
+        <script src="/test/app.js" defer></script>
+    </body>
+</html>

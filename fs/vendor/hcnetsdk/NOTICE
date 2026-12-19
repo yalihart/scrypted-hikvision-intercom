@@ -1,0 +1,20 @@
+Hikvision HCNetSDK — proprietary third-party files
+==================================================
+
+The folders linux-arm64/ and linux-x64/ contain Hikvision's HCNetSDK device network
+SDK for Linux (libhcnetsdk.so, HCNetSDKCom/ and the libraries shipped with it).
+
+  linux-arm64: HCNetSDK V6.1.8.101 build 20211210 (aarch64)
+  linux-x64:   HCNetSDK V6.1.6.3 build 20200925 (Linux64; reports build 6.1.6.45)
+
+These files are the property of Hangzhou Hikvision Digital Technology Co., Ltd. They
+are NOT licensed under the Apache License that covers the rest of this plugin, and
+no rights to them are granted by this project. Hikvision's SDK license terms apply,
+and they do not permit redistributing the SDK. They are included at the plugin
+owner's own decision, for his own use.
+
+The copies came from pergolafabio/Hikvision-Addons (lib-aarch64/, lib-amd64/).
+scripts/vendor-sdk.sha256 lists their checksums.
+
+To use your own copy instead, download the SDK from Hikvision and set
+"SDK folder" in the plugin settings, or set HIKSDK_PATH.

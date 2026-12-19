@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+*.log
+.hikcred
+.env
+# Hikvision's proprietary SDK binaries: copied in by scripts/vendor-sdk.sh, never committed.
+fs/vendor/hcnetsdk/linux-*/
+notes/

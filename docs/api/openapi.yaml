@@ -1,0 +1,543 @@
+openapi: 3.1.0
+info:
+    title: Hikvision Doorbell (SDK) local API
+    version: 0.2.0
+    description: |
+        HTTP/JSON API served by the plugin at `/api/v1`. Off by default. When
+        enabled, the bind defaults to the host LAN IP; `0.0.0.0` is an explicit
+        opt-in. The port is configurable (default 18789).
+
+        Named bearer tokens are created in the plugin's Settings. The full token is
+        shown only once at creation (or rotation). Plugin storage keeps a sha256
+        hash and a prefix, never the token. Tokens are never written to the
+        console.
+
+        Scopes: `read` (status, events, recent events, snapshot, stream info),
+        `control` (answer, reject, hang up), `unlock` (open a lock; the body must
+        still include `{ "confirm": true }`), `admin` (every scope).
+
+        Loopback clients still need a token unless **Allow unauthenticated
+        loopback** is turned on (it is off by default, and is read-only).
+        `GET /health` does not require a token and returns `{ "ok": true }`.
+        POST requests require `Content-Type: application/json`.
+
+        A later virtual ISAPI server (phase 2) is designed to sit beside this API
+        on the same listener; it is not implemented in 0.2.0.
+    license:
+        name: Apache-2.0
+servers:
+    - url: http://127.0.0.1:18789/api/v1
+      description: Default port, local loopback
+    - url: http://192.168.1.50:18789/api/v1
+      description: Example LAN address of the Scrypted host
+security:
+    - bearerAuth: []
+tags:
+    - name: Status
+    - name: Events
+    - name: Calls
+    - name: Locks
+    - name: Media
+paths:
+    /health:
+        get:
+            tags: [Status]
+            security: []
+            summary: Liveness
+            operationId: getHealth
+            responses:
+                '200':
+                    description: The API is listening
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [ok]
+                                properties:
+                                    ok: { type: boolean, const: true }
+    /status:
+        get:
+            tags: [Status]
+            summary: Registration, call state and locks
+            operationId: getStatus
+            security: [{ bearerAuth: [read] }]
+            responses:
+                '200':
+                    description: Current status
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+    /stream:
+        get:
+            tags: [Media]
+            summary: RTSP URLs without credentials
+            description: |
+                Returns the main and sub stream URLs with the host and path only.
+                Credentials are omitted so they are never logged by a client that
+                prints the response. A proxied path may be added later.
+            operationId: getStream
+            security: [{ bearerAuth: [read] }]
+            responses:
+                '200':
+                    description: Stream info
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/StreamInfo'
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+    /snapshot:
+        get:
+            tags: [Media]
+            summary: Current JPEG snapshot
+            operationId: getSnapshot
+            security: [{ bearerAuth: [read] }]
+            responses:
+                '200':
+                    description: JPEG image
+                    content:
+                        image/jpeg:
+                            schema: { type: string, contentMediaType: image/jpeg }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+    /events:
+        get:
+            tags: [Events]
+            summary: Server-sent events
+            description: |
+                `text/event-stream`. Event names are `ring`, `cancel`, `answered`,
+                `hangup`, `unlock`, `door-opened`, `door-closed`, `door-not-closed`,
+                `door-forced`, `locked`, `motion`, `registration`. Unlock events include
+                `source`, lock id/name, person or card when present, and a `picture`
+                path when a JPEG was captured.
+            operationId: getEvents
+            security: [{ bearerAuth: [read] }]
+            responses:
+                '200':
+                    description: SSE stream
+                    content:
+                        text/event-stream:
+                            schema: { type: string }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+    /events/recent:
+        get:
+            tags: [Events]
+            summary: Recent events from the in-memory ring buffer
+            operationId: getRecentEvents
+            security: [{ bearerAuth: [read] }]
+            parameters:
+                - in: query
+                  name: limit
+                  schema: { type: integer, minimum: 1, default: 50 }
+                - in: query
+                  name: since
+                  description: Event id (exclusive) or ISO-8601 timestamp (exclusive)
+                  schema: { type: string }
+                - in: query
+                  name: type
+                  description: One type, or a comma-separated list
+                  schema: { type: string }
+            responses:
+                '200':
+                    description: A page of events, newest first
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EventPage'
+                '400': { $ref: '#/components/responses/Validation' }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+    /events/{id}/picture:
+        get:
+            tags: [Events]
+            summary: JPEG attached to an event, when one was captured
+            operationId: getEventPicture
+            security: [{ bearerAuth: [read] }]
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string }
+            responses:
+                '200':
+                    description: JPEG image
+                    content:
+                        image/jpeg:
+                            schema: { type: string, contentMediaType: image/jpeg }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /calls/current/answer:
+        post:
+            tags: [Calls]
+            summary: Answer the current ringing call
+            description: Idempotent if the call is already answered. `409 no_call` when idle.
+            operationId: answerCall
+            security: [{ bearerAuth: [control] }]
+            responses:
+                '200':
+                    description: Answered, or already on the call
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CallActionResult'
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '409': { $ref: '#/components/responses/NoCall' }
+    /calls/current/reject:
+        post:
+            tags: [Calls]
+            summary: Reject the current ringing call
+            operationId: rejectCall
+            security: [{ bearerAuth: [control] }]
+            responses:
+                '200':
+                    description: Rejected
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CallActionResult'
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '409': { $ref: '#/components/responses/NoCall' }
+    /calls/current/hangup:
+        post:
+            tags: [Calls]
+            summary: Hang up the current call
+            description: |
+                Tries the configured hang-up chain (SIP BYE or CANCEL, ISAPI
+                callSignal, SDK call-control, SIP retransmit), verifies that the
+                call ended, and always clears local ring/session state. The
+                response includes `method` and `verified`.
+            operationId: hangupCall
+            security: [{ bearerAuth: [control] }]
+            responses:
+                '200':
+                    description: Hung up (see method and verified)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CallActionResult'
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '409': { $ref: '#/components/responses/NoCall' }
+    /locks/{id}/unlock:
+        post:
+            tags: [Locks]
+            summary: Unlock a door
+            description: |
+                `id` is the door number (`1`), `Door 1`, or a child native id ending in
+                `-lock-N`. The JSON body must be `{ "confirm": true }`.
+            operationId: unlockLock
+            security: [{ bearerAuth: [unlock] }]
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [confirm]
+                            properties:
+                                confirm: { type: boolean, const: true }
+            responses:
+                '200':
+                    description: Unlock command sent
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [ok, id]
+                                properties:
+                                    ok: { type: boolean, const: true }
+                                    id: { type: string }
+                '400': { $ref: '#/components/responses/Validation' }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /webrtc/sessions:
+        post:
+            summary: Start a LAN WebRTC video (and optional two-way audio) session
+            description: |
+                Creates a full-ICE (non-trickle, LAN-only) WebRTC session with H.264 video
+                passthrough and PCMU downlink audio from the shared in-plugin media hub.
+                Requires scope `read` for `audio: "recvonly"` (default) and `read` + `talk`
+                for `audio: "sendrecv"`. During a ringing call, `recvonly` does not answer;
+                `sendrecv` answers the SIP INVITE and bridges uplink audio onto the call.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/WebRtcSessionRequest' }
+            responses:
+                '201':
+                    description: WebRTC session created with complete-ICE SDP answer
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/WebRtcSessionResponse' }
+                '400': { $ref: '#/components/responses/Validation' }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '409':
+                    description: Two-way audio is already held by HomeKit or another API session (`talk_busy`)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/ErrorBody' }
+                '429':
+                    description: Concurrent WebRTC session cap reached (`too_many_sessions`)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/ErrorBody' }
+                '503':
+                    description: Upstream video stream is unavailable (`media_unavailable`)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/ErrorBody' }
+    /webrtc/sessions/{id}:
+        delete:
+            summary: Close a WebRTC session (scope read; owner token or admin)
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema: { type: string }
+            responses:
+                '200':
+                    description: Session closed
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [ok, id]
+                                properties:
+                                    ok: { type: boolean, const: true }
+                                    id: { type: string }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
+                '404': { $ref: '#/components/responses/NotFound' }
+components:
+    securitySchemes:
+        bearerAuth:
+            type: http
+            scheme: bearer
+            bearerFormat: hik
+            description: |
+                A named token created in the plugin Settings. The value is shown only
+                once. Send `Authorization: Bearer <token>`. Required scopes are listed
+                on each operation (`read`, `control`, `talk`, `unlock`, or `admin` for all).
+    schemas:
+        ErrorBody:
+            type: object
+            required: [error]
+            properties:
+                error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                        code:
+                            type: string
+                            enum:
+                                [
+                                    unauthorized,
+                                    forbidden,
+                                    not_found,
+                                    validation,
+                                    no_call,
+                                    conflict,
+                                    internal,
+                                    rate_limited,
+                                    unsupported_media_type,
+                                    too_many_clients,
+                                    too_many_sessions,
+                                    talk_busy,
+                                    media_unavailable,
+                                    invalid_host,
+                                ]
+                        message: { type: string }
+                        details: { type: object, additionalProperties: true }
+        Status:
+            type: object
+            required: [ok, registration, call, locks, api]
+            properties:
+                ok: { type: boolean, const: true }
+                registration:
+                    type: object
+                    required: [state]
+                    properties:
+                        state:
+                            type: string
+                            enum: [idle, registering, authenticating, registered, unregistered, failed]
+                        number: { type: string }
+                call:
+                    type: object
+                    required: [state]
+                    properties:
+                        state: { type: string, enum: [idle, ring, onCall] }
+                talk:
+                    $ref: '#/components/schemas/TalkStatus'
+                locks:
+                    type: array
+                    items:
+                        type: object
+                        required: [id, name]
+                        properties:
+                            id: { type: string }
+                            name: { type: string }
+                            state: { type: string }
+                api:
+                    type: object
+                    required: [bindAddress, port]
+                    properties:
+                        bindAddress: { type: string }
+                        port: { type: integer }
+                        tls: { type: boolean }
+                        certFingerprint: { type: string }
+        StreamInfo:
+            type: object
+            required: [rtsp]
+            properties:
+                rtsp:
+                    type: object
+                    required: [main, sub]
+                    properties:
+                        main: { type: string, format: uri }
+                        sub: { type: string, format: uri }
+                webrtc: { type: string }
+                proxy: { type: string }
+        CallActionResult:
+            type: object
+            required: [ok, state]
+            properties:
+                ok: { type: boolean, const: true }
+                state: { type: string, enum: [idle, ring, onCall] }
+                idempotent: { type: boolean }
+                audio: { type: string, enum: [silence, talk] }
+                method: { type: string, enum: [sip, isapi, sdk, sip-retransmit, local-clear] }
+                verified: { type: boolean }
+                talkOwner: { type: string }
+                talkRoute: { type: string }
+                steps:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            method: { type: string }
+                            attempt: { type: integer }
+                            outcome: { type: string }
+                            detail: { type: string }
+                            at: { type: string }
+        TalkStatus:
+            type: object
+            required: [owner, route]
+            properties:
+                owner:
+                    type: string
+                    description: '"none", "homekit", or "api:<sessionId>"'
+                route:
+                    type: string
+                    enum: [none, sdk, sip]
+        WebRtcSessionRequest:
+            type: object
+            required: [sdp]
+            properties:
+                sdp:
+                    type: string
+                    description: Complete-ICE SDP offer from the client
+                video:
+                    type: string
+                    enum: [sub, main]
+                    default: sub
+                audio:
+                    type: string
+                    enum: [recvonly, sendrecv]
+                    default: recvonly
+        WebRtcSessionResponse:
+            type: object
+            required: [id, sdp, talk]
+            properties:
+                id: { type: string }
+                sdp:
+                    type: string
+                    description: Complete-ICE SDP answer from the plugin
+                talk: { $ref: '#/components/schemas/TalkStatus' }
+        UnlockSource:
+            type: string
+            enum: [face, card, fingerprint, password, exit_button, remote, platform, sip_call, other]
+        Event:
+            type: object
+            required: [id, type, at]
+            properties:
+                id: { type: string }
+                type:
+                    type: string
+                    enum:
+                        - ring
+                        - cancel
+                        - answered
+                        - hangup
+                        - hangup_attempt
+                        - unlock
+                        - unlock_request
+                        - door-opened
+                        - door-closed
+                        - door-not-closed
+                        - door-forced
+                        - locked
+                        - motion
+                        - registration
+                        - talk
+                at: { type: string }
+                lockId: { type: string }
+                lockName: { type: string }
+                source: { $ref: '#/components/schemas/UnlockSource' }
+                person: { type: string }
+                card: { type: string }
+                picture: { type: string }
+                registration: { type: string }
+                message: { type: string }
+                hangupMethod: { type: string }
+                outcome: { type: string }
+                verified: { type: boolean }
+        EventPage:
+            type: object
+            required: [events, total]
+            properties:
+                events:
+                    type: array
+                    items: { $ref: '#/components/schemas/Event' }
+                next: { type: string }
+                total: { type: integer }
+    responses:
+        Unauthorized:
+            description: Missing or invalid bearer token
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/ErrorBody' }
+        Forbidden:
+            description: The token is missing the required scope
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/ErrorBody' }
+        NotFound:
+            description: The resource does not exist
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/ErrorBody' }
+        Validation:
+            description: The request was not valid
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/ErrorBody' }
+        NoCall:
+            description: No call is in progress
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/ErrorBody' }
